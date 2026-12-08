@@ -4,6 +4,11 @@ Firmware for a Waveshare RP2040-Zero that puts known test signals on three pins:
 clocks, PWM, UART, SPI, I2C, WS2812, Manchester, CAN, and a few faults that are
 hard to catch. Two buttons pick the signal and a small OLED shows what is playing.
 
+<img src="images/board.jpg" width="420" alt="The board on a perfboard: an RP2040-Zero, an OLED showing GLITCH mode and two push buttons">
+
+The finished board in GLITCH mode. The screen shows the speed, how often the
+glitch comes, a trigger to try and what each output carries.
+
 ## Why it exists
 
 I wanted to see what a cheap oscilloscope can really do. Checking its bandwidth,
@@ -14,12 +19,43 @@ all of these, and the parts cost very little.
 The goal was as few output pins as possible, so every mode uses the same three
 and you never have to move probes to a different header.
 
+## On a scope
+
+My scope is limited, and my board is a simple hand-wired one that isn't a great
+design for fast signals. The square wave below is far from ideal because of both,
+but the board still works.
+
+![GLITCH mode: a square wave with one narrow spike in the middle of a low half](images/glitch.png)
+
+GLITCH at 100 kHz. A pulse width trigger catches the 20 ns spike in the low half.
+
+![DROPOUT mode: a square wave with one pulse missing](images/dropout.png)
+
+DROPOUT at 100 kHz. One pulse is missing, so the signal stays low for 15 us. The
+trigger is a low pulse longer than 10 us.
+
+![A 10 MHz square wave with heavy overshoot and ringing](images/square-10mhz.png)
+
+SQUARE at 10 MHz, about the fastest my scope still draws as something like a
+square. The firmware goes up to 100 MHz. The pin puts out 3.3 V, so the
+overshoot and ringing come from the way to the screen, most likely the probe's
+ground lead and the wiring.
+
+![Decoded UART messages with a counter that goes up by one](images/uart-decode.png)
+
+UART at 115200 baud, decoded. The number at the end goes up with each message.
+
+![Decoded CAN frames with ID 123 and a matching CRC](images/can-decode.png)
+
+CAN at 500 kbit/s, decoded. Every CRC matches and the counter in the last two
+bytes has no gaps.
+
 ## Parts
 
 - Waveshare RP2040-Zero
 - SSD1306 128x64 OLED, I2C, address 0x3C
 - two push buttons
-- three resistors, 47 to 100 ohm
+- three resistors, 47 to 100 ohm (mine are 62 ohm)
 
 ## Wiring
 
