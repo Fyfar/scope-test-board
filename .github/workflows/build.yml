@@ -1,0 +1,53 @@
+# Tests and builds every push and pull request. A tag such as v1.2.3 also
+# publishes a release with the .uf2 attached.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: platformio-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio==6.1.19
+      - run: pio test -e native
+      - run: pio run
+      - run: cp .pio/build/waveshare_rp2040_zero/firmware.uf2 scope-test-board.uf2
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware
+          path: scope-test-board.uf2
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: firmware
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="scope-test-board-$GITHUB_REF_NAME.uf2"
+          mv scope-test-board.uf2 "$file"
+          gh release create "$GITHUB_REF_NAME" "$file" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
+            --notes "For the Waveshare RP2040-Zero. To flash, hold BOOT while you plug the board in, then copy the .uf2 file to the USB drive that appears."
