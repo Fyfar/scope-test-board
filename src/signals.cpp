@@ -527,9 +527,10 @@ bool build(const Selection &s, uint32_t *pool, size_t poolWords, Signal &out) {
     uint32_t len = counter.count();
 
     if (isLive(s.mode)) {
-        // At least 100 us, so the main loop can build the next message in time,
-        // and longer than the 8 word PIO FIFO.
-        const uint32_t minLen = (SYS_HZ / 10000 + out.divider - 1) / out.divider;
+        // At least 250 us, so the main loop can write the next message in time
+        // (about 100 us at the fastest speeds), and longer than the 8 word PIO
+        // FIFO.
+        const uint32_t minLen = (SYS_HZ / 4000 + out.divider - 1) / out.divider;
         if (len < minLen) len = minLen;
         if (len < 16 * SAMPLES_PER_WORD) len = 16 * SAMPLES_PER_WORD;
         out.words = (len + SAMPLES_PER_WORD - 1) / SAMPLES_PER_WORD;
@@ -537,7 +538,9 @@ bool build(const Selection &s, uint32_t *pool, size_t poolWords, Signal &out) {
         out.live = true;
         for (uint32_t k = 0; k < 3; k++) {
             out.block[k] = pool + k * out.words;
-            buildMessage(s, k, out.block[k], out.words);
+            Writer w(out.block[k]);
+            emit(s, k, w);
+            w.pad(out.words * SAMPLES_PER_WORD);
         }
         return true;
     }
@@ -565,10 +568,12 @@ bool build(const Selection &s, uint32_t *pool, size_t poolWords, Signal &out) {
     return true;
 }
 
-void buildMessage(const Selection &s, uint32_t n, uint32_t *block, uint32_t words) {
+void buildMessage(const Selection &s, uint32_t n, uint32_t *block) {
     Writer w(block);
     emit(s, n, w);
-    w.pad(words * SAMPLES_PER_WORD);
+    // Finish the last word only. Every message of a signal has the same length,
+    // so the idle gap that build() wrote after it is still right.
+    w.pad((w.count() + SAMPLES_PER_WORD - 1) / SAMPLES_PER_WORD * SAMPLES_PER_WORD);
 }
 
 const char *triggerHint(const Selection &s) {

@@ -8,10 +8,10 @@ using namespace sig;
 void setUp() {}
 void tearDown() {}
 
-// Live signals: three equal blocks, each at least 100 us long.
+// Live signals: three equal blocks, each at least 250 us long.
 static void checkLive(const Signal &s) {
     TEST_ASSERT_TRUE(s.live);
-    TEST_ASSERT_TRUE(uint64_t(s.words) * 10 * s.divider >= SYS_HZ / 10000);
+    TEST_ASSERT_TRUE(uint64_t(s.words) * 10 * s.divider >= SYS_HZ / 4000);
     TEST_ASSERT_TRUE(s.block[1] == s.block[0] + s.words && s.block[2] == s.block[1] + s.words);
 }
 
@@ -68,10 +68,10 @@ static void test_uart_every_speed_and_variant_decodes() {
 
 static void test_uart_counter_increments_and_wraps() {
     Signal s = make(UART, 1, 0);
-    buildMessage({UART, 1, 0}, 42, s.block[0], s.words);
+    buildMessage({UART, 1, 0}, 42, s.block[0]);
     TEST_ASSERT_EQUAL_STRING(uartMessage(42).c_str(),
                              decodeUart(s.block[0], s.words, false, false).c_str());
-    buildMessage({UART, 1, 0}, 1000007, s.block[0], s.words);
+    buildMessage({UART, 1, 0}, 1000007, s.block[0]);
     TEST_ASSERT_EQUAL_STRING(uartMessage(7).c_str(),
                              decodeUart(s.block[0], s.words, false, false).c_str());
 }
@@ -117,7 +117,7 @@ static void test_spi_every_speed_and_mode_decodes() {
         }
     }
     Signal s = make(SPI, 1, 0);
-    buildMessage({SPI, 1, 0}, 0x12345, s.block[0], s.words);  // 16 bit counter
+    buildMessage({SPI, 1, 0}, 0x12345, s.block[0]);  // 16 bit counter
     checkBytes(decodeSpi(s.block[0], s.words, 0), {0xA5, 0x5A, 0, 0xFF, 0x23, 0x45});
 }
 
@@ -309,16 +309,52 @@ static void test_can_every_speed_and_variant_decodes() {
 // Bit stuffing makes the frame length depend on the data.
 static void test_can_every_counter_value_fits_its_block() {
     const Signal s = make(CAN, 3, 0);
-    std::vector<uint32_t> block(s.words + 4, 0xDEADBEEF);
+    std::vector<uint32_t> block(s.block[0], s.block[0] + s.words);
+    block.resize(s.words + 4, 0xDEADBEEF);
     for (uint32_t n = 0; n < 65536; n++) {
-        buildMessage({CAN, 3, 0}, n, block.data(), s.words);
+        buildMessage({CAN, 3, 0}, n, block.data());
         for (int k = 0; k < 4; k++) TEST_ASSERT_EQUAL_HEX32(0xDEADBEEF, block[s.words + k]);
         checkCan(block.data(), s.words, n, true);
     }
 }
 
+// ------------------------------------------------------------ all live modes
+
+// The main loop has one block time to write a message, so it must not spend it
+// on the idle gap, which is the same in every message.
+static void test_rewriting_a_message_leaves_the_idle_gap_alone() {
+    for (Mode m : {UART, SPI, I2C, MANCHESTER, CAN}) {
+        const uint8_t fastest = info(m).speedCount - 1;
+        const Signal s = make(m, fastest, 0);
+        std::vector<uint32_t> block(s.block[0], s.block[0] + s.words);
+        block.back() = 0x12345678;
+        buildMessage({m, fastest, 0}, 7, block.data());
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(0x12345678, block.back(), info(m).name);
+    }
+}
+
+// Whatever message a block held before, rewriting it gives the same result.
+static void test_rewritten_block_does_not_depend_on_the_old_message() {
+    for (Mode m : {UART, SPI, I2C, WS2812, MANCHESTER, CAN}) {
+        for (uint8_t sp = 0; sp < info(m).speedCount; sp++) {
+            for (uint8_t v = 0; v < info(m).variantCount; v++) {
+                const Signal s = make(m, sp, v);
+                for (uint32_t n : {1u, 54321u}) {
+                    std::vector<uint32_t> a(s.block[0], s.block[0] + s.words),
+                        b(s.block[2], s.block[2] + s.words);
+                    buildMessage({m, sp, v}, n, a.data());
+                    buildMessage({m, sp, v}, n, b.data());
+                    TEST_ASSERT_EQUAL_HEX32_ARRAY_MESSAGE(a.data(), b.data(), s.words, info(m).name);
+                }
+            }
+        }
+    }
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_rewriting_a_message_leaves_the_idle_gap_alone);
+    RUN_TEST(test_rewritten_block_does_not_depend_on_the_old_message);
     RUN_TEST(test_can_every_speed_and_variant_decodes);
     RUN_TEST(test_can_every_counter_value_fits_its_block);
     RUN_TEST(test_uart_every_speed_and_variant_decodes);

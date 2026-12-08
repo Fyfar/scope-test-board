@@ -14,7 +14,7 @@ static Panel panel;
 
 static uint32_t pool[sig::POOL_WORDS];
 static sig::Selection selection;
-static uint32_t blockWords, nextMessage;
+static uint32_t nextMessage;
 
 static void draw() {
     const sig::ModeInfo &mode = sig::info(selection.mode);
@@ -49,7 +49,6 @@ static void apply() {
     if (!panel.outputsOn()) return;
     sig::Signal signal;
     if (!sig::build(selection, pool, sig::POOL_WORDS, signal)) return;
-    blockWords = signal.words;
     nextMessage = 3;  // build() filled messages 0..2
     engine::start(signal);
 }
@@ -82,7 +81,7 @@ void loop() {
     if (changed) apply();
 
     if (uint32_t *block = engine::freeBlock()) {
-        sig::buildMessage(selection, nextMessage++, block, blockWords);
+        sig::buildMessage(selection, nextMessage++, block);
         engine::commit();
     }
 

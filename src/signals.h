@@ -68,8 +68,8 @@ uint32_t repeatsFor(uint32_t len, uint32_t minWords);
 // Fills `pool` and describes the result. False if it does not fit.
 bool build(const Selection &sel, uint32_t *pool, size_t poolWords, Signal &out);
 
-// Fills one block of a live signal with message number n.
-void buildMessage(const Selection &sel, uint32_t n, uint32_t *block, uint32_t words);
+// Writes message number n into a block of a live signal that build() filled.
+void buildMessage(const Selection &sel, uint32_t n, uint32_t *block);
 
 // Variant text as shown on the display (PWM shows the achieved duty).
 void variantText(const Selection &sel, char *out, size_t size);
