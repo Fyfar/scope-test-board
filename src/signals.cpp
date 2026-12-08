@@ -86,6 +86,10 @@ const uint32_t MAN_HZ[] = {1000000, 5000000};
 const char *const MAN_S[] = {"1 Mbit/s", "5 Mbit/s"};
 const char *const MAN_V[] = {"IEEE 802.3", "G.E. Thomas"};
 
+const uint32_t CAN_HZ[] = {125000, 250000, 500000, 1000000};
+const char *const CAN_S[] = {"125 kbit/s", "250 kbit/s", "500 kbit/s", "1 Mbit/s"};
+const char *const CAN_V[] = {"ACK", "no ACK"};
+
 const uint32_t STRESS_HZ[] = {100000, 1000000, 10000000};
 const char *const STRESS_S[] = {"100 kHz", "1 MHz", "10 MHz"};
 const char *const RARE_V[] = {"1 in 100", "1 in 10k", "1 in 1M"};
@@ -109,6 +113,7 @@ const ModeInfo MODES[MODE_COUNT] = {
     {"I2C", I2C_HZ, LIST(I2C_S), 0, LIST(I2C_V), 0, {"SCL", "SDA", "TRIG"}},
     {"WS2812", WS_HZ, LIST(WS_S), 0, LIST(WS_V), 0, {"DIN", "-", "FRAME"}},
     {"MANCHESTER", MAN_HZ, LIST(MAN_S), 0, LIST(MAN_V), 0, {"DATA", "CLK", "FRAME"}},
+    {"CAN", CAN_HZ, LIST(CAN_S), 2, LIST(CAN_V), 0, {"RXD", "INV", "FRAME"}},
     {"GLITCH", STRESS_HZ, LIST(STRESS_S), 1, LIST(RARE_V), 0, {"SIG", "REF", "EVENT"}},
     {"DROPOUT", STRESS_HZ, LIST(STRESS_S), 1, LIST(RARE_V), 0, {"SIG", "REF", "EVENT"}},
     {"BURST", STRESS_HZ, LIST(STRESS_S), 1, LIST(BURST_V), 0, {"BURST", "REF", "START"}},
@@ -281,6 +286,54 @@ void emitManchester(const Selection &s, uint32_t n, Writer &w) {
     w.run(0, 16);
 }
 
+// CAN 2.0A, one sample per bit. OUT0 is the logic level on a transceiver's RXD
+// (dominant low), OUT1 its inverse, OUT2 high during the frame.
+// Bit stuffing makes frames differ in length, so each message is padded to a
+// fixed size: 8 idle + at most 132 frame bits, then idle.
+constexpr uint32_t CAN_MESSAGE_BITS = 160;
+
+void emitCan(const Selection &s, uint32_t n, Writer &w) {
+    const uint8_t data[] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x00, uint8_t(n >> 8), uint8_t(n)};
+    const auto level = [](bool recessive) { return bits(recessive, !recessive, 1); };
+    uint16_t crc = 0;
+    bool last = true;
+    int run = 0;
+    // After five equal bits the opposite one is inserted.
+    const auto stuffed = [&](bool bit) {
+        w.put(level(bit));
+        run = bit == last ? run + 1 : 1;
+        last = bit;
+        if (run == 5) {
+            last = !bit;
+            run = 1;
+            w.put(level(last));
+        }
+    };
+    const auto field = [&](uint32_t value, int length) {  // MSB first, in the CRC
+        for (int i = length - 1; i >= 0; i--) {
+            const bool bit = (value >> i) & 1;
+            const bool feedback = bit != (crc >> 14);
+            crc = (crc << 1) & 0x7FFF;
+            if (feedback) crc ^= 0x4599;
+            stuffed(bit);
+        }
+    };
+
+    w.run(bits(1, 0, 0), 8);
+    field(0, 1);      // start of frame
+    field(0x123, 11);
+    field(0, 3);      // RTR, IDE, r0
+    field(8, 4);      // data length
+    for (uint8_t byte : data) field(byte, 8);
+    const uint16_t sum = crc;
+    for (int i = 14; i >= 0; i--) stuffed((sum >> i) & 1);
+    w.put(level(1));              // CRC delimiter
+    w.put(level(s.variant == 1));  // ACK slot, drawn by the board itself
+    w.run(level(1), 8);           // ACK delimiter and end of frame
+    w.put(bits(1, 0, 0));
+    w.pad(CAN_MESSAGE_BITS);
+}
+
 // ------------------------------------------------------------------- stress
 // OUT0 = signal under test, OUT1 = clean reference, OUT2 = marker. These run at
 // the full 200 MHz, so one sample is 5 ns.
@@ -377,7 +430,9 @@ uint32_t blocksPerEvent(const Selection &s) {
     }
 }
 
-bool isLive(Mode m) { return m == UART || m == SPI || m == I2C || m == WS2812 || m == MANCHESTER; }
+bool isLive(Mode m) {
+    return m == UART || m == SPI || m == I2C || m == WS2812 || m == MANCHESTER || m == CAN;
+}
 
 // ----------------------------------------------------------------- dispatch
 
@@ -389,6 +444,7 @@ uint32_t dividerFor(const Selection &s) {
         case PWM:
             return SYS_HZ / (hzOf(s) * pwmPeriod(hzOf(s)));
         case UART:
+        case CAN:
         case UART_ERR:  // one sample per bit, rounded to the nearest divider
             return (SYS_HZ + hzOf(s) / 2) / hzOf(s);
         case SPI:
@@ -432,6 +488,9 @@ void emit(const Selection &s, uint32_t arg, Writer &w) {
             break;
         case MANCHESTER:
             emitManchester(s, arg, w);
+            break;
+        case CAN:
+            emitCan(s, arg, w);
             break;
         case GLITCH:
         case DROPOUT:
@@ -510,6 +569,23 @@ void buildMessage(const Selection &s, uint32_t n, uint32_t *block, uint32_t word
     Writer w(block);
     emit(s, n, w);
     w.pad(words * SAMPLES_PER_WORD);
+}
+
+const char *triggerHint(const Selection &s) {
+    // A missing pulse, or the silence before a burst: low for longer than usual.
+    static const char *const GAP[] = {"TRIG -pulse >10us", "TRIG -pulse >1us",
+                                      "TRIG -pulse >100ns"};
+    switch (s.mode) {
+        case GLITCH:
+            return "TRIG +pulse <35ns";
+        case DROPOUT:
+        case BURST:
+            return GAP[s.speed];
+        case UART_ERR:
+            return "TRIG OUT2 rising";
+        default:
+            return nullptr;
+    }
 }
 
 // Uniform: every offset in the range is equally likely, so a scope's jitter

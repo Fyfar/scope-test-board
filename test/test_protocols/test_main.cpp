@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string>
+#include <vector>
 #include "../helpers.h"
 
 using namespace sig;
@@ -240,8 +241,86 @@ static void test_manchester_both_polarities() {
     }
 }
 
+// ----------------------------------------------------------------------- CAN
+
+// Reads one frame as a receiver would: destuff, check the CRC and the tail.
+static void checkCan(const uint32_t *block, uint32_t words, uint32_t n, bool ack) {
+    auto rxd = pin(block, words, 0), inv = pin(block, words, 1), sync = pin(block, words, 2);
+    for (size_t k = 0; k < rxd.size(); k++) {
+        TEST_ASSERT_EQUAL_INT(!rxd[k], inv[k]);
+        if (!sync[k]) TEST_ASSERT_EQUAL_INT_MESSAGE(1, rxd[k], "idle is recessive");
+    }
+    size_t i = 0;
+    while (i < sync.size() && !sync[i]) i++;
+
+    std::vector<int> f;  // start of frame up to the end of the CRC
+    int run = 0, last = -1;
+    while (f.size() < 19 + 64 + 15) {
+        const int b = rxd[i++];
+        if (run == 5) {
+            TEST_ASSERT_TRUE_MESSAGE(b != last, "stuff bit");
+            last = b, run = 1;
+            continue;
+        }
+        run = b == last ? run + 1 : 1;
+        last = b;
+        f.push_back(b);
+    }
+    if (run == 5) TEST_ASSERT_TRUE_MESSAGE(rxd[i++] != last, "stuff bit after CRC");
+
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, rxd[i], "CRC delimiter");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(!ack, rxd[i + 1], "ACK slot");
+    for (int k = 2; k < 10; k++) TEST_ASSERT_EQUAL_INT_MESSAGE(1, rxd[i + k], "end of frame");
+    TEST_ASSERT_EQUAL_INT(1, sync[i + 9]);
+    TEST_ASSERT_EQUAL_INT(0, sync[i + 10]);
+
+    auto value = [&f](int from, int length) {
+        uint32_t v = 0;
+        for (int k = from; k < from + length; k++) v = v << 1 | f[k];
+        return v;
+    };
+    TEST_ASSERT_EQUAL_HEX32(0, value(0, 1));
+    TEST_ASSERT_EQUAL_HEX32(0x123, value(1, 11));
+    TEST_ASSERT_EQUAL_HEX32(0, value(12, 3));  // RTR, IDE, r0
+    TEST_ASSERT_EQUAL_HEX32(8, value(15, 4));
+    const uint8_t data[] = {0xDE, 0xAD, 0xBE, 0xEF, 0, 0, uint8_t(n >> 8), uint8_t(n)};
+    for (int k = 0; k < 8; k++) TEST_ASSERT_EQUAL_HEX32(data[k], value(19 + 8 * k, 8));
+
+    // Long division by x^15+x^14+x^10+x^8+x^7+x^4+x^3+1 leaves no remainder.
+    for (size_t k = 0; k + 15 < f.size(); k++)
+        if (f[k])
+            for (int j = 0; j < 16; j++) f[k + j] ^= (0xC599 >> (15 - j)) & 1;
+    for (int bit : f) TEST_ASSERT_EQUAL_INT_MESSAGE(0, bit, "CRC");
+}
+
+static void test_can_every_speed_and_variant_decodes() {
+    TEST_ASSERT_EQUAL_UINT8(4, info(CAN).speedCount);
+    TEST_ASSERT_EQUAL_UINT32(500000, info(CAN).hz[info(CAN).defaultSpeed]);
+    for (uint8_t sp = 0; sp < info(CAN).speedCount; sp++) {
+        for (uint8_t v = 0; v < 2; v++) {
+            Signal s = make(CAN, sp, v);
+            checkLive(s);
+            checkRate(s, 1, info(CAN).hz[sp]);
+            for (uint32_t k = 0; k < 3; k++) checkCan(s.block[k], s.words, k, v == 0);
+        }
+    }
+}
+
+// Bit stuffing makes the frame length depend on the data.
+static void test_can_every_counter_value_fits_its_block() {
+    const Signal s = make(CAN, 3, 0);
+    std::vector<uint32_t> block(s.words + 4, 0xDEADBEEF);
+    for (uint32_t n = 0; n < 65536; n++) {
+        buildMessage({CAN, 3, 0}, n, block.data(), s.words);
+        for (int k = 0; k < 4; k++) TEST_ASSERT_EQUAL_HEX32(0xDEADBEEF, block[s.words + k]);
+        checkCan(block.data(), s.words, n, true);
+    }
+}
+
 int main() {
     UNITY_BEGIN();
+    RUN_TEST(test_can_every_speed_and_variant_decodes);
+    RUN_TEST(test_can_every_counter_value_fits_its_block);
     RUN_TEST(test_uart_every_speed_and_variant_decodes);
     RUN_TEST(test_uart_counter_increments_and_wraps);
     RUN_TEST(test_spi_every_speed_and_mode_decodes);

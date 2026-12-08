@@ -1,8 +1,8 @@
 # Scope test board
 
 Firmware for a Waveshare RP2040-Zero that puts known test signals on three pins:
-clocks, PWM, UART, SPI, I2C, WS2812, Manchester, and a few faults that are hard
-to catch. Two buttons pick the signal and a small OLED shows what is playing.
+clocks, PWM, UART, SPI, I2C, WS2812, Manchester, CAN, and a few faults that are
+hard to catch. Two buttons pick the signal and a small OLED shows what is playing.
 
 ## Why it exists
 
@@ -50,7 +50,14 @@ bus or to anything else that drives the same line.** They are not RS-232 levels.
 The board starts in SQUARE at 1 kHz with the outputs on. Each mode remembers its
 speed and variant until you remove power.
 
-## Build and flash
+## Flash a ready-made build
+
+Download the `.uf2` file from the
+[latest release](https://github.com/Fyfar/scope-test-board/releases/latest).
+Hold BOOT while you plug the board in, then copy the file to the USB drive that
+appears. The board restarts and runs it.
+
+## Build from source
 
 You need [PlatformIO](https://platformio.org/). The first build downloads the
 toolchain.
@@ -93,8 +100,14 @@ wraps after 999999, and the two-byte counter after 65535.
 | I2C | SCL / SDA / high during transaction | write to 0x50: `00 DE AD`, then `<n>` | 100 kHz, 400 kHz, 1 MHz | ACK, NACK (address only) |
 | WS2812 | data / low / high during data | 8 LEDs, 300 us reset | 800 kbit/s | RGB shifting, white, off |
 | MANCHESTER | data / bit clock / high during frame | `55 55`, then `Hello 000042`, MSB first | 1, 5 Mbit/s | IEEE 802.3, G.E. Thomas |
+| CAN | RXD / inverted RXD / high during frame | ID 0x123: `DE AD BE EF 00 00`, then `<n>` | 125k, 250k, 500k, 1M bit/s | ACK, no ACK |
 
-I2C needs no device on the other end. The board draws the ACK bits itself.
+I2C and CAN need no device on the other end. The board draws the ACK bits itself.
+
+CAN sends standard (11-bit ID) frames with bit stuffing and a valid CRC. These
+are 3.3 V logic levels as seen on a transceiver's RXD pin (dominant is low), not
+the CAN_H and CAN_L bus pair. In your scope's decoder, pick RX/TX or CAN_L for
+OUT0, or CAN_H for OUT1.
 
 ### Hard to analyze
 
@@ -112,12 +125,16 @@ on OUT2, so you can check what the scope caught.
 
 ## Catching the rare ones
 
+In GLITCH, DROPOUT, BURST and UART-ERR the display suggests a trigger, for
+example `TRIG +pulse <35ns`. `+pulse` and `-pulse` are pulse width triggers on
+OUT0 for a high or a low pulse.
+
 Put the scope in Normal trigger mode, not Auto, and set the level to about 1.6 V.
 
 For GLITCH, use a positive pulse width trigger on OUT0, shorter than 35 ns. The
 normal high pulse is at least 50 ns at every speed, so only the spike matches.
 
-For DROPOUT, use a negative pulse width (or timeout) trigger on OUT0:
+For DROPOUT and BURST, use a negative pulse width (or timeout) trigger on OUT0:
 
 | Speed | Trigger when low for longer than |
 |---|---|
@@ -125,8 +142,9 @@ For DROPOUT, use a negative pulse width (or timeout) trigger on OUT0:
 | 1 MHz | 1 us |
 | 10 MHz | 100 ns |
 
-If your scope has neither, trigger on the rising edge of OUT2. That shows whether
-the scope can display the fault, even if it can't trigger on it.
+For UART-ERR, or if your scope has no pulse width trigger, use the rising edge of
+OUT2. That shows whether the scope can display the fault, even if it can't
+trigger on it.
 
 The spike is 20 ns because the scope I built this for has a 10 ns minimum on its
 pulse trigger. To test a faster scope, lower `GLITCH_SAMPLES` in

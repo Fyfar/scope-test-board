@@ -11,7 +11,7 @@ constexpr size_t POOL_WORDS = 40000;
 constexpr uint32_t SAMPLES_PER_WORD = 10;  // 3 bits each: OUT0 = bit 0
 
 enum Mode : uint8_t {
-    SQUARE, PWM, UART, SPI, I2C, WS2812, MANCHESTER,
+    SQUARE, PWM, UART, SPI, I2C, WS2812, MANCHESTER, CAN,
     GLITCH, DROPOUT, BURST, JITTER, PRBS, UART_ERR, MODE_COUNT
 };
 
@@ -73,6 +73,10 @@ void buildMessage(const Selection &sel, uint32_t n, uint32_t *block, uint32_t wo
 
 // Variant text as shown on the display (PWM shows the achieved duty).
 void variantText(const Selection &sel, char *out, size_t size);
+
+// Scope trigger that catches the fault of a rare-event mode (one display row),
+// or nullptr for the other modes.
+const char *triggerHint(const Selection &sel);
 
 // Edge displacement in samples, in [-maxSamples, +maxSamples], from a random word.
 int jitterOffset(uint32_t random, int maxSamples);

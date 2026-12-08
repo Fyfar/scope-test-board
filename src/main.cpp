@@ -31,7 +31,10 @@ static void draw() {
     oled.setCursor(0, 3);
     oled.print(variant);
     oled.setCursor(0, 4);
-    if (!panel.outputsOn()) oled.print(F("*** OUTPUTS OFF ***"));
+    if (!panel.outputsOn())
+        oled.print(F("*** OUTPUTS OFF ***"));
+    else if (const char *hint = sig::triggerHint(selection))
+        oled.print(hint);
     for (int i = 0; i < 3; i++) {
         oled.setCursor(0, 5 + i);
         oled.printf("OUT%d GP%u  %s", i, engine::PIN_BASE + i, mode.pins[i]);

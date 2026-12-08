@@ -61,7 +61,7 @@ static void test_startup_is_square_1khz_copy_on() {
 
 static void test_modes_cycle_in_order_and_wrap() {
     const char *order[] = {"SQUARE", "PWM", "UART", "SPI", "I2C", "WS2812", "MANCHESTER",
-                           "GLITCH", "DROPOUT", "BURST", "JITTER", "PRBS", "UART-ERR", "SQUARE"};
+                           "CAN", "GLITCH", "DROPOUT", "BURST", "JITTER", "PRBS", "UART-ERR", "SQUARE"};
     Panel p;
     for (const char *name : order) {
         TEST_ASSERT_EQUAL_STRING(name, info(p.selection().mode).name);

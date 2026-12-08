@@ -1,3 +1,6 @@
+#include <vector>
+#include <string.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string>
 #include "../helpers.h"
@@ -205,6 +208,54 @@ static void test_uart_err_one_bad_stop_bit_in_n_frames() {
     }
 }
 
+// -------------------------------------------------------------- trigger hint
+
+// The width on the display must separate the fault from every normal pulse.
+static void test_trigger_hint_threshold_catches_only_the_fault() {
+    for (Mode m : {GLITCH, DROPOUT, BURST}) {
+        for (uint8_t sp = 0; sp < info(m).speedCount; sp++) {
+            for (uint8_t v = 0; v < info(m).variantCount; v++) {
+                const char *hint = triggerHint({m, sp, v});
+                TEST_ASSERT_NOT_NULL(hint);
+                TEST_ASSERT_TRUE_MESSAGE(strlen(hint) <= 21, "one display row");
+                char sign = 0, unit[3] = {};
+                unsigned value = 0;
+                TEST_ASSERT_EQUAL_INT(3, sscanf(hint, "TRIG %cpulse %*c%u%2s", &sign, &value, unit));
+                const size_t limit = unit[0] == 'u' ? value * 200 : value / 5;  // samples
+                const bool positive = sign == '+';
+
+                const Signal s = make(m, sp, v);
+                const uint32_t *normal = s.block[0], *event = s.everyN ? s.block[1] : s.block[0];
+                std::vector<int> wave;
+                for (const uint32_t *block : {normal, event, normal, event, normal}) {
+                    const auto out = pin(block, s.words, 0);
+                    wave.insert(wave.end(), out.begin(), out.end());
+                }
+
+                int matches = 0;
+                size_t start = 0;
+                for (size_t i = 1; i < wave.size(); i++) {
+                    if (wave[i] == wave[i - 1]) continue;
+                    const size_t length = i - start;
+                    if (start && wave[start] == positive &&
+                        (positive ? length < limit : length > limit))
+                        matches++;
+                    start = i;
+                }
+                // Two events in the capture (five if every block has one). A burst
+                // is found by the gap before it, and only one gap is complete.
+                TEST_ASSERT_EQUAL_INT_MESSAGE(!s.everyN ? 5 : m == BURST ? 1 : 2, matches, hint);
+            }
+        }
+    }
+}
+
+static void test_trigger_hint_only_for_rare_events() {
+    TEST_ASSERT_EQUAL_STRING("TRIG OUT2 rising", triggerHint({UART_ERR, 0, 0}));
+    for (Mode m : {SQUARE, PWM, UART, SPI, I2C, WS2812, MANCHESTER, CAN, JITTER, PRBS})
+        TEST_ASSERT_NULL(triggerHint({m, 0, 0}));
+}
+
 // --------------------------------------------------------------- everything
 
 static void test_every_combination_fits_the_pool() {
@@ -235,6 +286,8 @@ int main() {
     RUN_TEST(test_jitter_edges_move_within_the_limit);
     RUN_TEST(test_prbs_is_maximal_length_with_clock_and_marker);
     RUN_TEST(test_uart_err_one_bad_stop_bit_in_n_frames);
+    RUN_TEST(test_trigger_hint_threshold_catches_only_the_fault);
+    RUN_TEST(test_trigger_hint_only_for_rare_events);
     RUN_TEST(test_every_combination_fits_the_pool);
     return UNITY_END();
 }
