@@ -1,0 +1,16 @@
+# build output and editor files
+.pio/
+.vscode/
+.DS_Store
+
+# AI assistants and agent tooling (not published)
+.claude/
+.agents/
+.superpowers/
+.remember/
+openspec/
+docs/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+skills-lock.json

@@ -1,0 +1,153 @@
+# Scope test board
+
+Firmware for a Waveshare RP2040-Zero that puts known test signals on three pins:
+clocks, PWM, UART, SPI, I2C, WS2812, Manchester, and a few faults that are hard
+to catch. Two buttons pick the signal and a small OLED shows what is playing.
+
+## Why it exists
+
+I wanted to see what a cheap oscilloscope can really do. Checking its bandwidth,
+triggers and protocol decoders takes a signal you already know, including odd
+ones such as a single missing pulse among 10,000 good ones. An RP2040 can make
+all of these, and the parts cost very little.
+
+The goal was as few output pins as possible, so every mode uses the same three
+and you never have to move probes to a different header.
+
+## Parts
+
+- Waveshare RP2040-Zero
+- SSD1306 128x64 OLED, I2C, address 0x3C
+- two push buttons
+- three resistors, 47 to 100 ohm
+
+## Wiring
+
+| Zero pin | Connect to |
+|---|---|
+| GP2 | button A, other side to GND |
+| GP3 | button B, other side to GND |
+| GP4 | OLED SDA |
+| GP5 | OLED SCL |
+| GP6 | OUT0, through a resistor |
+| GP7 | OUT1, through a resistor |
+| GP8 | OUT2, through a resistor |
+| 3V3 | OLED VCC |
+| GND | OLED, buttons, probe ground |
+
+**The outputs are 3.3 V push-pull, in I2C mode too. Do not connect them to a live
+bus or to anything else that drives the same line.** They are not RS-232 levels.
+
+## Controls
+
+| Press | Action |
+|---|---|
+| A short | next mode |
+| A long (0.6 s) | outputs on or off |
+| B short | next speed |
+| B long | next variant |
+
+The board starts in SQUARE at 1 kHz with the outputs on. Each mode remembers its
+speed and variant until you remove power.
+
+## Build and flash
+
+You need [PlatformIO](https://platformio.org/). The first build downloads the
+toolchain.
+
+```sh
+pio test -e native   # run the tests on your computer
+pio run              # build the firmware
+pio run -t upload    # flash it
+```
+
+For the first flash, hold BOOT while you plug the board in. You can also copy
+`.pio/build/waveshare_rp2040_zero/firmware.uf2` to the USB drive that appears.
+
+The firmware runs the chip at 200 MHz, a speed Raspberry Pi has certified for
+the RP2040. It prints the system clock once on USB serial.
+
+## Modes
+
+### Clocks
+
+| Mode | OUT0 | OUT1 | OUT2 |
+|---|---|---|---|
+| SQUARE | 1 Hz to 100 MHz | copy, inverted, or 5 ns late (10 kHz and up) | square at 1/10 of the rate |
+| PWM | 1 kHz, 100 kHz, 1 MHz, 10 MHz | inverted | pulse at the start of a period or sweep |
+
+SQUARE steps through 1, 10, 100 Hz, 1, 10, 100 kHz, 1, 10, 25, 50 and 100 MHz.
+PWM duty is 1, 10, 25, 50, 75, 90 % or a sweep. At 10 MHz one step is 5 ns, so
+"1 %" becomes 5 % and the display shows 5 %.
+
+### Protocols
+
+`<n>` is a message number. It starts at 0 when the signal starts and goes up by
+one per message, so a jump on the scope means it missed some. The text counter
+wraps after 999999, and the two-byte counter after 65535.
+
+| Mode | OUT0 / OUT1 / OUT2 | Sends | Speeds | Variants |
+|---|---|---|---|---|
+| UART | TX / low / high during message | `Hello, scope! Sample: 000042` CR LF | 9600, 115200, 1M, 10M baud | 8N1, 8E1, inverted |
+| SPI | SCK / MOSI / CS (active low) | `A5 5A 00 FF`, then `<n>`, MSB first | 100 kHz, 1, 10, 50 MHz | modes 0 to 3 |
+| I2C | SCL / SDA / high during transaction | write to 0x50: `00 DE AD`, then `<n>` | 100 kHz, 400 kHz, 1 MHz | ACK, NACK (address only) |
+| WS2812 | data / low / high during data | 8 LEDs, 300 us reset | 800 kbit/s | RGB shifting, white, off |
+| MANCHESTER | data / bit clock / high during frame | `55 55`, then `Hello 000042`, MSB first | 1, 5 Mbit/s | IEEE 802.3, G.E. Thomas |
+
+I2C needs no device on the other end. The board draws the ACK bits itself.
+
+### Hard to analyze
+
+Most of these put the faulty signal on OUT0, a clean copy on OUT1 and a marker
+on OUT2, so you can check what the scope caught.
+
+| Mode | OUT0 | Speeds | Variants |
+|---|---|---|---|
+| GLITCH | square with a rare 20 ns spike in the low half | 100 kHz, 1 MHz, 10 MHz | 1 in 100, 10k or 1M periods |
+| DROPOUT | square with a rare missing pulse | same | same |
+| BURST | 10 pulses, then silence | same | every 200 us, 1 ms or 10 ms |
+| JITTER | square with wandering edges, evenly spread | same | up to 5 ns or 20 ns |
+| PRBS | pseudo-random bits (OUT1 is the bit clock, OUT2 the sequence start) | 100k, 1M, 10M bit/s | PRBS7, 9 or 15 |
+| UART-ERR | digits 0 to 9 at 8N1, some with a low stop bit | 9600, 115200, 1M baud | 1 in 10, 100 or 1000 frames |
+
+## Catching the rare ones
+
+Put the scope in Normal trigger mode, not Auto, and set the level to about 1.6 V.
+
+For GLITCH, use a positive pulse width trigger on OUT0, shorter than 35 ns. The
+normal high pulse is at least 50 ns at every speed, so only the spike matches.
+
+For DROPOUT, use a negative pulse width (or timeout) trigger on OUT0:
+
+| Speed | Trigger when low for longer than |
+|---|---|
+| 100 kHz | 10 us |
+| 1 MHz | 1 us |
+| 10 MHz | 100 ns |
+
+If your scope has neither, trigger on the rising edge of OUT2. That shows whether
+the scope can display the fault, even if it can't trigger on it.
+
+The spike is 20 ns because the scope I built this for has a 10 ns minimum on its
+pulse trigger. To test a faster scope, lower `GLITCH_SAMPLES` in
+`src/signals.cpp`. One step is 5 ns.
+
+## How it works
+
+Every mode is a pattern of 3-bit samples in RAM. A one-instruction PIO program
+copies the samples to the pins and two chained DMA channels keep it fed, so the
+CPU is not involved in edge timing. The clock divider is always a whole number,
+which keeps the signals free of divider jitter.
+
+The signal builders and button logic are plain C++ with no Arduino headers, so
+the tests run on a computer and check the waveforms sample by sample. Not every
+mode and speed has been checked on a real scope yet.
+
+## See also
+
+[wasspaul/sig_gen](https://github.com/wasspaul/sig_gen) is another RP2040 signal
+generator, controlled over serial.
+
+## License
+
+[MIT](LICENSE)
