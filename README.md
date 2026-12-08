@@ -45,7 +45,12 @@ bus or to anything else that drives the same line.** They are not RS-232 levels.
 | A short | next mode |
 | A long (0.6 s) | outputs on or off |
 | B short | next speed |
-| B long | next variant |
+| B long (0.6 s) | next variant |
+| hold B, press A | previous mode |
+
+Long presses act while you are still holding the button. If holding B has already
+changed the variant when you press A, the board undoes that change and then goes
+back a mode.
 
 The board starts in SQUARE at 1 kHz with the outputs on. Each mode remembers its
 speed and variant until you remove power.

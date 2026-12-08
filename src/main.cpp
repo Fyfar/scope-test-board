@@ -9,7 +9,7 @@ static constexpr uint8_t PIN_BUTTON_A = 2, PIN_BUTTON_B = 3;  // to ground
 // OLED: SDA GP4, SCL GP5 (the board's default Wire pins).
 
 static GyverOLED<SSD1306_128x64, OLED_BUFFER> oled;
-static Button buttonA, buttonB;
+static Buttons buttons;
 static Panel panel;
 
 static uint32_t pool[sig::POOL_WORDS];
@@ -65,15 +65,20 @@ void setup() {
 }
 
 void loop() {
-    const uint32_t now = millis();
-    const Press a = buttonA.update(digitalRead(PIN_BUTTON_A) == LOW, now);
-    const Press b = buttonB.update(digitalRead(PIN_BUTTON_B) == LOW, now);
-
-    bool changed = a != Press::None;
-    if (a == Press::Short) panel.nextMode();
-    if (a == Press::Long) panel.toggleOutputs();
-    if (b == Press::Short) changed |= panel.nextSpeed();
-    if (b == Press::Long) changed |= panel.nextVariant();
+    bool changed = true;
+    switch (buttons.update(digitalRead(PIN_BUTTON_A) == LOW, digitalRead(PIN_BUTTON_B) == LOW,
+                           millis())) {
+        case Action::NextMode: panel.nextMode(); break;
+        case Action::PreviousMode: panel.previousMode(); break;
+        case Action::PreviousModeUndoVariant:
+            panel.previousVariant();
+            panel.previousMode();
+            break;
+        case Action::ToggleOutputs: panel.toggleOutputs(); break;
+        case Action::NextSpeed: changed = panel.nextSpeed(); break;
+        case Action::NextVariant: changed = panel.nextVariant(); break;
+        case Action::None: changed = false; break;
+    }
     if (changed) apply();
 
     if (uint32_t *block = engine::freeBlock()) {

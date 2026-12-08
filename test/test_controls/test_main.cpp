@@ -1,3 +1,4 @@
+#include <string>
 #include <unity.h>
 #include "../../src/controls.h"
 
@@ -48,6 +49,95 @@ static void test_long_press_fires_once_at_600ms() {
     r.hold(false, 100);
     TEST_ASSERT_EQUAL_INT(1, r.longs);
     TEST_ASSERT_EQUAL_INT(0, r.shorts);
+}
+
+// Both buttons together, recording every action in order.
+struct Pair {
+    Buttons buttons;
+    uint32_t t = 0;
+    std::string log;
+    void hold(bool a, bool b, uint32_t ms) {
+        static const char CODE[] = " M<OSVU";  // order of Action
+        for (uint32_t i = 0; i < ms; i++) {
+            const Action action = buttons.update(a, b, t++);
+            if (action != Action::None) log += CODE[int(action)];
+        }
+    }
+};
+
+static void test_single_buttons_map_to_their_actions() {
+    Pair p;
+    p.hold(true, false, 100), p.hold(false, false, 100);  // A short
+    p.hold(true, false, 700);                             // A long, while held
+    TEST_ASSERT_EQUAL_STRING("MO", p.log.c_str());
+    p.hold(false, false, 100);
+    p.hold(false, true, 100), p.hold(false, false, 100);  // B short
+    TEST_ASSERT_EQUAL_STRING("MOS", p.log.c_str());
+}
+
+static void test_b_long_acts_once_while_still_held() {
+    Pair p;
+    p.hold(false, true, 590);
+    TEST_ASSERT_EQUAL_STRING("", p.log.c_str());
+    p.hold(false, true, 40);
+    TEST_ASSERT_EQUAL_STRING("V", p.log.c_str());
+    p.hold(false, true, 2400), p.hold(false, false, 100);
+    TEST_ASSERT_EQUAL_STRING("V", p.log.c_str());
+}
+
+static void test_hold_b_press_a_steps_back_as_soon_as_a_goes_down() {
+    Pair p;
+    p.hold(false, true, 100);
+    p.hold(true, true, 30);  // A still down
+    TEST_ASSERT_EQUAL_STRING("<", p.log.c_str());
+    p.hold(false, true, 100);
+    p.hold(true, true, 100), p.hold(false, true, 2000);  // again; no variant later
+    p.hold(false, false, 100);
+    TEST_ASSERT_EQUAL_STRING("<<", p.log.c_str());
+    p.hold(false, true, 100), p.hold(false, false, 100);  // B works again
+    p.hold(true, false, 100), p.hold(false, false, 100);  // and A
+    TEST_ASSERT_EQUAL_STRING("<<SM", p.log.c_str());
+}
+
+static void test_a_after_the_variant_changed_undoes_it_once() {
+    Pair p;
+    p.hold(false, true, 1000);
+    p.hold(true, true, 100), p.hold(false, true, 100);
+    p.hold(true, true, 100), p.hold(false, true, 100);
+    p.hold(false, false, 100);
+    TEST_ASSERT_EQUAL_STRING("VU<", p.log.c_str());
+}
+
+static void test_combination_ignores_how_the_buttons_are_released() {
+    Pair p;
+    p.hold(false, true, 100);
+    p.hold(true, true, 2000);   // A held long: no outputs toggle
+    p.hold(true, false, 2000);  // B let go first
+    p.hold(false, false, 100);
+    TEST_ASSERT_EQUAL_STRING("<", p.log.c_str());
+}
+
+static void test_previous_variant_undoes_next_variant() {
+    Panel p;
+    for (int m = 0; m < MODE_COUNT; m++, p.nextMode()) {
+        for (int speed = 0; speed < info(Mode(m)).speedCount; speed++, p.nextSpeed()) {
+            for (int v = 0; v < info(Mode(m)).variantCount; v++) {
+                const uint8_t before = p.selection().variant;
+                p.nextVariant();
+                p.previousVariant();
+                TEST_ASSERT_EQUAL_UINT8(before, p.selection().variant);
+                p.nextVariant();
+            }
+        }
+    }
+}
+
+static void test_previous_mode_wraps_backwards() {
+    Panel p;
+    p.previousMode();
+    TEST_ASSERT_EQUAL_STRING("UART-ERR", info(p.selection().mode).name);
+    p.previousMode();
+    TEST_ASSERT_EQUAL_STRING("PRBS", info(p.selection().mode).name);
 }
 
 static void test_startup_is_square_1khz_copy_on() {
@@ -115,6 +205,13 @@ int main() {
     RUN_TEST(test_short_press_fires_once_on_release);
     RUN_TEST(test_bouncing_contacts_give_one_press);
     RUN_TEST(test_long_press_fires_once_at_600ms);
+    RUN_TEST(test_single_buttons_map_to_their_actions);
+    RUN_TEST(test_b_long_acts_once_while_still_held);
+    RUN_TEST(test_hold_b_press_a_steps_back_as_soon_as_a_goes_down);
+    RUN_TEST(test_a_after_the_variant_changed_undoes_it_once);
+    RUN_TEST(test_combination_ignores_how_the_buttons_are_released);
+    RUN_TEST(test_previous_variant_undoes_next_variant);
+    RUN_TEST(test_previous_mode_wraps_backwards);
     RUN_TEST(test_startup_is_square_1khz_copy_on);
     RUN_TEST(test_modes_cycle_in_order_and_wrap);
     RUN_TEST(test_each_mode_remembers_speed_and_variant);

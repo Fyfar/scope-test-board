@@ -23,6 +23,37 @@ Press Button::update(bool down, uint32_t now) {
     return Press::None;
 }
 
+Action Buttons::update(bool aDown, bool bDown, uint32_t now) {
+    const bool aWasHeld = a_.held();
+    Press a = a_.update(aDown, now), b = b_.update(bDown, now);
+
+    if (b_.held() && a_.held() && !aWasHeld) {
+        aUsed_ = bUsed_ = true;
+        const bool undo = bChanged_;
+        bChanged_ = false;
+        return undo ? Action::PreviousModeUndoVariant : Action::PreviousMode;
+    }
+    // Drop what a press used by the combination reports, up to its release.
+    if (aUsed_) {
+        a = Press::None;
+        aUsed_ = a_.held();
+    }
+    if (bUsed_) {
+        b = Press::None;
+        bUsed_ = b_.held();
+    }
+    if (!b_.held()) bChanged_ = false;
+
+    if (b == Press::Long) {
+        bChanged_ = true;
+        return Action::NextVariant;
+    }
+    if (b == Press::Short) return Action::NextSpeed;
+    if (a == Press::Short) return Action::NextMode;
+    if (a == Press::Long) return Action::ToggleOutputs;
+    return Action::None;
+}
+
 // Below this SQUARE cannot offer the 5 ns delayed copy (the pattern would not fit).
 static bool allowed(Mode mode, uint8_t speed, uint8_t variant) {
     return !(mode == SQUARE && variant == 2 && info(mode).hz[speed] < 10000);
@@ -38,6 +69,7 @@ Panel::Panel() {
 Selection Panel::selection() const { return {mode_, speed_[mode_], variant_[mode_]}; }
 
 void Panel::nextMode() { mode_ = Mode((mode_ + 1) % MODE_COUNT); }
+void Panel::previousMode() { mode_ = Mode((mode_ + MODE_COUNT - 1) % MODE_COUNT); }
 
 bool Panel::nextSpeed() {
     const uint8_t count = info(mode_).speedCount;
@@ -54,4 +86,11 @@ bool Panel::nextVariant() {
         variant_[mode_] = (variant_[mode_] + 1) % count;
     } while (!allowed(mode_, speed_[mode_], variant_[mode_]));
     return variant_[mode_] != before;
+}
+
+void Panel::previousVariant() {
+    const uint8_t count = info(mode_).variantCount;
+    do {
+        variant_[mode_] = (variant_[mode_] + count - 1) % count;
+    } while (!allowed(mode_, speed_[mode_], variant_[mode_]));
 }
