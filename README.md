@@ -191,6 +191,38 @@ The spike is 20 ns because the scope I built this for has a 10 ns minimum on its
 pulse trigger. To test a faster scope, lower `GLITCH_SAMPLES` in
 `src/signals.cpp`. One step is 5 ns.
 
+## Good to know
+
+The outputs are fast, so the wiring shows. On my hand-wired board a 10 MHz square
+rings by about 0.7 V on each side of the 3.3 V swing. These changes made it
+better, roughly in this order:
+
+- Keep the ground short. Use a spring tip or a short wire from the probe to a GND
+  pad next to the pin. A long ground clip adds ringing of its own, and it is the
+  first thing to fix.
+- Run a thick or doubled ground wire from the board to the probe point, and keep
+  every output wire close to a ground wire.
+- Put a 0.1 uF ceramic and a 4.7 uF capacitor between 3V3 and GND, as close to the
+  RP2040 as you can. Three pins switching at once draw short current spikes, and
+  the capacitors supply them.
+- Fit the series resistor right at the pin, not at the far end of the wire. 62 ohm
+  worked, and 100 to 150 ohm should damp the ringing more at the cost of rounder
+  edges at 50 and 100 MHz.
+- Drive strength and slew rate matter little. Dropping the pins from 12 mA to 2 mA
+  cut Vpp by 0.6 to 0.8 V, but it also weakens the fast modes, so the
+  firmware keeps 12 mA and fast slew. Slow slew made no visible difference.
+
+Scope settings can fool you too:
+
+- At a slow timebase the scope samples every few tens of nanoseconds, far apart
+  compared to the edge ringing. Now and then one sample lands on a ring and you
+  see a lone spike that looks like a glitch. Zoom in on an edge at 50 to 100 ns/div
+  and it shows up on every edge. The Vpp and Max readings are only comparable at
+  the same timebase.
+- A x1 probe has a few MHz of bandwidth and hides the ringing. Use x10.
+- With AC coupling the scope removes the DC level, so Max reads about 1.65 V lower
+  than it should. Use DC coupling when you measure levels.
+
 ## How it works
 
 Every mode is a pattern of 3-bit samples in RAM. A one-instruction PIO program
